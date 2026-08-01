@@ -7,7 +7,9 @@ lidar_simulator:
     track_markers_topic: "/sim/lidar/track_cones"
     # Static ground-truth map loaded directly from track_file, not FSD mapping.
     map_frame: "map"
-    show_track_labels: true
+    # Text for every cone is expensive in RViz on small VMs. The cone markers
+    # remain visible; enable labels only for static track inspection.
+    show_track_labels: false
     track_label_scale: 0.22
     publish_rate_hz: 10.0
     frame_id: "lidar"

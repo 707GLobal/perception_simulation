@@ -425,6 +425,39 @@ def occlusion_judge(
     return False
 
 
+def _segment_intersects_any_aabb(
+    end: np.ndarray,
+    bbox_min: np.ndarray,
+    bbox_max: np.ndarray,
+    excluded: np.ndarray,
+    eps: float = 1e-9,
+) -> bool:
+    """Vectorized equivalent of checking one segment against many AABBs."""
+    count = bbox_min.shape[0]
+    if count == 0:
+        return False
+
+    t_min = np.zeros(count, dtype=float)
+    t_max = np.ones(count, dtype=float)
+    intersects = ~excluded.copy()
+
+    for axis in range(3):
+        direction = float(end[axis])
+        if abs(direction) <= eps:
+            intersects &= (bbox_min[:, axis] <= 0.0) & (bbox_max[:, axis] >= 0.0)
+            continue
+
+        first = bbox_min[:, axis] / direction
+        second = bbox_max[:, axis] / direction
+        t_min = np.maximum(t_min, np.minimum(first, second))
+        t_max = np.minimum(t_max, np.maximum(first, second))
+
+    intersects &= t_min <= t_max
+    intersects &= t_max > eps
+    intersects &= t_min < 1.0 - eps
+    return bool(np.any(intersects))
+
+
 def judge(
     car_position: Any,
     car_heading: float,
@@ -551,55 +584,121 @@ class LidarSimulator:
     def set_seed(self, seed: Optional[int]) -> None:
         self.rng = np.random.default_rng(seed)
 
+    def _records_in_lidar_frame(
+        self,
+        cones: Iterable[Any],
+        vehicle_pose: Any,
+    ) -> Tuple[list, np.ndarray, np.ndarray]:
+        records = [normalize_cone(cone) for cone in cones]
+        if not records:
+            empty = np.empty((0, 3), dtype=float)
+            return records, empty, empty
+
+        world_positions = np.asarray(
+            [record.position for record in records],
+            dtype=float,
+        )
+        sizes = np.asarray([record.size for record in records], dtype=float)
+        base_position, yaw = parse_pose(vehicle_pose)
+        offset = _as_vector3(self.config.lidar_offset, "lidar_offset")
+        cosine = float(np.cos(yaw))
+        sine = float(np.sin(yaw))
+        lidar_origin = base_position + np.array(
+            [
+                cosine * offset[0] - sine * offset[1],
+                sine * offset[0] + cosine * offset[1],
+                offset[2],
+            ],
+            dtype=float,
+        )
+        relative = world_positions - lidar_origin
+        lidar_positions = np.column_stack(
+            [
+                cosine * relative[:, 0] + sine * relative[:, 1],
+                -sine * relative[:, 0] + cosine * relative[:, 1],
+                relative[:, 2],
+            ]
+        )
+        return records, lidar_positions, sizes
+
     def transform_cones_to_lidar(self, cones: Iterable[Any], vehicle_pose: Any):
-        lidar_cones = []
-        for cone in cones:
-            record = normalize_cone(cone)
-            lidar_position = world_to_lidar(
-                record.position,
-                vehicle_pose,
-                self.config.lidar_offset,
+        records, lidar_positions, _ = self._records_in_lidar_frame(cones, vehicle_pose)
+        return [
+            ConeRecord(
+                position=lidar_positions[index],
+                color=record.color,
+                color_id=record.color_id,
+                cone_type=record.cone_type,
+                size=record.size.copy(),
+                confidence=record.confidence,
             )
-            lidar_cones.append(
-                ConeRecord(
-                    position=lidar_position,
-                    color=record.color,
-                    color_id=record.color_id,
-                    cone_type=record.cone_type,
-                    size=record.size.copy(),
-                    confidence=record.confidence,
-                )
-            )
-        return lidar_cones
+            for index, record in enumerate(records)
+        ]
 
     def visible_cones(self, cones: Iterable[Any], vehicle_pose: Any):
         """Return visible cones in LiDAR coordinates with noisy measured centers."""
-        lidar_cones = self.transform_cones_to_lidar(cones, vehicle_pose)
-        visible = []
-        origin = np.zeros(3, dtype=float)
+        records, lidar_positions, sizes = self._records_in_lidar_frame(
+            cones,
+            vehicle_pose,
+        )
+        if not records:
+            return []
 
-        for index, cone in enumerate(lidar_cones):
-            if not judge(
-                origin,
-                0.0,
-                cone.position,
-                None,
-                self.config.fov_deg,
-                self.config.min_range,
-                self.config.max_range,
-            ):
-                continue
+        visible = []
+        distances = np.linalg.norm(lidar_positions[:, :2], axis=1)
+        angles = np.arctan2(lidar_positions[:, 1], lidar_positions[:, 0])
+        angles = (angles + np.pi) % (2.0 * np.pi) - np.pi
+        candidate_mask = (
+            (lidar_positions[:, 0] > 0.0)
+            & (np.abs(angles) <= np.radians(self.config.fov_deg / 2.0))
+            & (distances >= self.config.min_range)
+            & (distances <= self.config.max_range)
+        )
+
+        if self.config.enable_occlusion:
+            half_size_xy = sizes[:, :2] / 2.0
+            bbox_min = np.column_stack(
+                [
+                    lidar_positions[:, 0] - half_size_xy[:, 0],
+                    lidar_positions[:, 1] - half_size_xy[:, 1],
+                    lidar_positions[:, 2],
+                ]
+            )
+            bbox_max = np.column_stack(
+                [
+                    lidar_positions[:, 0] + half_size_xy[:, 0],
+                    lidar_positions[:, 1] + half_size_xy[:, 1],
+                    lidar_positions[:, 2] + sizes[:, 2],
+                ]
+            )
+
+        for index in np.flatnonzero(candidate_mask):
+            record = records[index]
+            lidar_position = lidar_positions[index]
 
             if self.config.enable_occlusion:
-                obstacles = [other for other_index, other in enumerate(lidar_cones) if other_index != index]
-                if occlusion_judge(origin, cone.position, obstacles):
+                same_position = np.all(
+                    np.isclose(
+                        lidar_positions,
+                        lidar_position,
+                        rtol=1e-5,
+                        atol=1e-9,
+                    ),
+                    axis=1,
+                )
+                if _segment_intersects_any_aabb(
+                    lidar_position,
+                    bbox_min,
+                    bbox_max,
+                    same_position,
+                ):
                     continue
 
             if self.config.detection_probability < 1.0:
                 if self.rng.random() > self.config.detection_probability:
                     continue
 
-            measured_position = cone.position.copy()
+            measured_position = lidar_position.copy()
             if self.config.center_noise_std > 0.0:
                 measured_position += self.rng.normal(0.0, self.config.center_noise_std, 3)
 
@@ -607,13 +706,13 @@ class LidarSimulator:
                 {
                     "index": index,
                     "position": measured_position,
-                    "true_position": cone.position.copy(),
-                    "color": cone.color,
-                    "color_id": cone.color_id,
-                    "type": cone.cone_type,
-                    "size": cone.size.copy(),
-                    "confidence": cone.confidence,
-                    "distance": float(np.linalg.norm(cone.position[:2])),
+                    "true_position": lidar_position.copy(),
+                    "color": record.color,
+                    "color_id": record.color_id,
+                    "type": record.cone_type,
+                    "size": record.size.copy(),
+                    "confidence": record.confidence,
+                    "distance": float(distances[index]),
                 }
             )
 

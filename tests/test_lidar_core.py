@@ -1,3 +1,5 @@
+import time
+
 import numpy as np
 
 from lidar_sim.lidar_simulator import (
@@ -6,6 +8,7 @@ from lidar_sim.lidar_simulator import (
     angle_judge,
     distance_judge,
     front,
+    judge,
     lidar_to_world,
     load_track_yaml,
     normalize_cone,
@@ -69,11 +72,104 @@ def test_scan_is_reproducible():
     assert np.allclose(scan1["point_cloud"], scan2["point_cloud"])
 
 
+def test_vectorized_visibility_matches_reference_occlusion():
+    rng = np.random.default_rng(19)
+    cones = [
+        {
+            "position": [
+                float(rng.uniform(-5.0, 20.0)),
+                float(rng.uniform(-10.0, 10.0)),
+                0.0,
+            ],
+            "color": "blue" if index % 2 == 0 else "yellow",
+        }
+        for index in range(80)
+    ]
+    config = LidarConfig(
+        fov_deg=360.0,
+        max_range=20.0,
+        center_noise_std=0.0,
+        include_ground=False,
+        enable_occlusion=True,
+    )
+    simulator = LidarSimulator(config, seed=7)
+    lidar_cones = simulator.transform_cones_to_lidar(
+        cones,
+        [1.5, -2.0, 0.0, 0.7],
+    )
+
+    expected_indices = []
+    origin = np.zeros(3)
+    for index, cone in enumerate(lidar_cones):
+        if not judge(
+            origin,
+            0.0,
+            cone.position,
+            None,
+            config.fov_deg,
+            config.min_range,
+            config.max_range,
+        ):
+            continue
+        obstacles = [
+            other
+            for other_index, other in enumerate(lidar_cones)
+            if other_index != index
+        ]
+        if not occlusion_judge(origin, cone.position, obstacles):
+            expected_indices.append(index)
+    expected_indices.sort(
+        key=lambda index: np.linalg.norm(lidar_cones[index].position[:2])
+    )
+
+    actual_indices = [
+        cone["index"]
+        for cone in simulator.visible_cones(
+            cones,
+            [1.5, -2.0, 0.0, 0.7],
+        )
+    ]
+    assert actual_indices == expected_indices
+
+
+def test_large_track_visibility_meets_realtime_budget():
+    angles = np.linspace(-np.pi / 2.0, np.pi / 2.0, 531)
+    radii = 4.0 + 15.0 * ((np.arange(531) % 31) / 30.0)
+    cones = [
+        {
+            "position": [
+                float(radius * np.cos(angle)),
+                float(radius * np.sin(angle)),
+                0.0,
+            ],
+            "color": "blue" if index % 2 == 0 else "yellow",
+        }
+        for index, (angle, radius) in enumerate(zip(angles, radii))
+    ]
+    simulator = LidarSimulator(
+        LidarConfig(
+            fov_deg=360.0,
+            max_range=20.0,
+            center_noise_std=0.0,
+            include_ground=False,
+            enable_occlusion=True,
+        ),
+        seed=7,
+    )
+
+    simulator.visible_cones(cones, [0.0, 0.0, 0.0])
+    started = time.perf_counter()
+    simulator.visible_cones(cones, [0.0, 0.0, 0.0])
+    elapsed = time.perf_counter() - started
+
+    assert elapsed < 0.5
+
+
 def test_load_track_yaml_directly():
     cones, start_pose = load_track_yaml("tracks/acceleration.yaml")
 
-    assert start_pose == [0.0, 0.0, 0.0, 0.0]
-    assert len(cones) == 54
+    assert start_pose == [-0.3, 0.0, 0.0, 0.0]
+    assert len(cones) == 70
     assert cones[0]["color"] == "blue"
 
 

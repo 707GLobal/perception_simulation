@@ -38,11 +38,17 @@ Default behavior:
 - publishes the complete ground-truth map loaded directly from YAML: `/sim/lidar/track_cones`
   (`visualization_msgs/msg/MarkerArray`, `map` frame).  It is transient-local,
   so RViz can display it even when opened after the simulator.  Each cone uses
-  its YAML color and physical size, with a label containing its ID, type and
-  dimensions.  This topic is independent of `/mapping/cone_map_viz`.
+  its YAML color and physical size.  Per-cone ID/type labels are disabled by
+  default to keep RViz responsive on small VMs; set `show_track_labels:=true`
+  when static track annotation is needed.  This topic is independent of
+  `/mapping/cone_map_viz`.
   It is published once at node startup and remains available independently of
   LiDAR scans, odometry, or vehicle motion.
 - loads track YAML directly from: `share/lidar_sim/tracks/trackdrive.yaml`
+
+Static cone transforms and line-of-sight AABB checks are batched with NumPy.
+This preserves the original FOV, range and occlusion decisions while keeping
+large Trackdrive maps within the 10 Hz scan budget.
 
 Override the track file:
 
