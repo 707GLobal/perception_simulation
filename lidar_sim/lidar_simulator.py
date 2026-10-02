@@ -8,11 +8,11 @@ import numpy as np
 import yaml
 
 
-COLOR_UNKNOWN = 0
-COLOR_BLUE = 1
-COLOR_YELLOW = 2
+COLOR_UNKNOWN = 4
+COLOR_BLUE = 2
+COLOR_YELLOW = 1
 COLOR_ORANGE = 3
-COLOR_RED = 4
+COLOR_RED = 0
 
 
 @dataclass(frozen=True)
