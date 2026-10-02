@@ -60,6 +60,21 @@ ros2 launch lidar_sim lidar_simulator.launch.py track_file:=/absolute/path/to/cu
 
 Track YAML files live in `tracks/`; there is no separate `track_loader` layer.
 
+### Cone color IDs
+
+Color metadata matches the deployed YOLO model and FSD: red=0, yellow=1,
+blue=2, orange=3, unknown=4. A cone dictionary with only `color` selects the
+corresponding type and dimensions; `unknown_cones` retains unknown=4.
+Conflicting `color`/`type` or an explicit legacy `color_id` raises an error.
+High and low yellow cones both use yellow=1; their dimensions remain distinct.
+
+FSD currently pairs red on the left and blue on the right, relative to the
+direction of travel. Existing track layouts are preserved; legacy blue/yellow
+tracks must be updated separately before red/blue planning acceptance.
+The simulator publishes geometry and ground-truth markers, not camera detections
+or a `ConeMap`. Its point cloud does not provide measured cone color to FSD.
+See `docs/development.md` for the metadata and scan regression checks.
+
 ### Skidpad track
 
 `track_file:=skidpad` loads the FSAC figure-eight map from `tracks/skidpad.yaml`.

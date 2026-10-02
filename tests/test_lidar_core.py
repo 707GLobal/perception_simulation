@@ -1,6 +1,7 @@
 import time
 
 import numpy as np
+import pytest
 
 from lidar_sim.lidar_simulator import (
     LidarConfig,
@@ -204,3 +205,63 @@ def test_skidpad_uses_four_cone_classes_and_sizes():
     for x, y, _ in outer_arc_endpoints:
         circle_center_y = 9.125 if y > 0.0 else -9.125
         assert np.isclose(x**2 + (y - circle_center_y) ** 2, 10.625**2, atol=2e-2)
+
+
+@pytest.mark.parametrize(
+    "color,color_id,cone_type,height",
+    [
+        ("red", 0, "small_red", 0.30),
+        ("yellow", 1, "small_yellow", 0.30),
+        ("blue", 2, "small_blue", 0.30),
+        ("orange", 3, "large_orange", 0.70),
+        ("unknown", 4, "unknown", 0.30),
+    ],
+)
+def test_color_without_type_selects_matching_id_and_dimensions(
+    color, color_id, cone_type, height
+):
+    # Callers may supply only a physical color, without a YAML type field.
+    record = normalize_cone({"position": [5.0, 0.0, 0.0], "color": color})
+    assert record.color == color
+    assert record.color_id == color_id
+    assert record.cone_type == cone_type
+    assert record.size[2] == height
+
+
+@pytest.mark.parametrize(
+    "fields",
+    [{"color": "red", "color_id": 4}, {"color": "red", "type": "small_blue"}],
+)
+def test_inconsistent_color_metadata_is_rejected(fields):
+    with pytest.raises(ValueError, match="color"):
+        normalize_cone({"position": [5.0, 0.0, 0.0], **fields})
+
+
+def test_uncolored_input_retains_explicit_default_type():
+    record = normalize_cone({"position": [5.0, 0.0, 0.0]}, default_type="large_yellow")
+    assert record.color == "yellow"
+    assert record.color_id == 1
+    assert record.cone_type == "large_yellow"
+    assert record.size[2] == 0.70
+
+
+def test_yaml_colors_and_ids_survive_scan(tmp_path):
+    track_file = tmp_path / "colors.yaml"
+    track_file.write_text(
+        "track:\n"
+        "  red_cones: [[5, 2]]\n"
+        "  blue_cones: [[5, -2]]\n"
+        "  yellow_cones: [[7, 2]]\n"
+        "  orange_cones: [[7, -2]]\n"
+        "  unknown_cones: [[9, 0]]\n",
+        encoding="utf-8",
+    )
+    cones, start_pose = load_track_yaml(track_file)
+    scan = LidarSimulator(
+        LidarConfig(include_ground=False, enable_occlusion=False, center_noise_std=0.0),
+        seed=7,
+    ).simulate_scan(cones, start_pose)
+    assert scan["point_cloud"].shape[0] > 0
+    assert {(cone["color"], cone["color_id"]) for cone in scan["visible_cones"]} == {
+        ("red", 0), ("yellow", 1), ("blue", 2), ("orange", 3), ("unknown", 4),
+    }

@@ -1,5 +1,17 @@
 # LiDAR Simulator 开发记录
 
+## 颜色编号与输入校验（2026-10-02）
+
+模拟器元数据与 FSD/模型一致：红 0、黄 1、蓝 2、橙 3、未知 4。
+只提供 `color` 的字典会选择对应锥型、尺寸和编号，不再套用默认蓝锥；
+`unknown_cones` 使用未知锥型及 UNKNOWN=4。高/低黄锥共享编号 1，但尺寸独立。
+若同时提供颜色与锥型，两者必须描述同一种物理颜色；显式 `color_id` 也必须与当前枚举一致，
+旧编号或冲突输入会报错。未提供颜色/锥型时仍使用调用者的 `default_type`。
+
+回归覆盖仅颜色输入、冲突数据拒绝和 YAML 加载到实际扫描后的五类编号。
+运行下文核心测试即可复测。点云仍是几何输入，颜色只保留在模拟器内部元数据及真值 marker；
+FSD 的颜色来源为相机融合或明确启用的仿真颜色节点。
+
 ## 全局锥筒真值地图
 
 `lidar_simulator` 直接读取 `track_file` 指向的赛道 YAML；这是一份仿真真值，
@@ -20,7 +32,7 @@
 QoS，因此 RViz 在节点启动之后打开也能取得最后一份地图；地图不依赖里程计、
 LiDAR 扫描或车辆运动而持续可见。
 
-每个 YAML 锥筒生成两类 marker：
+每个 YAML 锥筒生成圆柱 marker，可选生成文本 marker（`show_track_labels` 默认 false）：
 
 - `track_cones`：圆柱体，使用 YAML 的颜色和三维尺寸；YAML 位置表示锥筒底面中心，
   marker 位置会加上半个高度，确保圆柱体落在地面上。
@@ -34,16 +46,21 @@ RViz 可在 `MarkerArray` 的命名空间中分别控制这两类 marker。
 Fixed Frame 通常设为 `map`，因此需要完整 TF 链：
 
 ```text
-map --(simulation_bridge，来自 /sim/ground_truth)--> base_link
-base_link --(static_transform_publisher)-----------> lidar
+map --(静态，WUTA bringup)--> odom
+odom --(动态，ekf_node)----> base_link
+base_link --(静态)--------> lidar
 ```
+
+上述为 WUTA 默认 INS/EKF 模式。只有显式启用真值定位时才由 simulation_bridge
+根据 `/sim/ground_truth` 提供 `map -> base_link`；两种定位 TF 来源不能重复发布。
 
 曾出现 `No transform to fixed frame` 的间歇错误：扫描定时器使用当前时间，
 而 `map -> base_link` 使用里程计时间，导致 RViz 偶尔请求未来的 TF。现在节点会
-缓存 `/sim/ground_truth` 的时间戳，并以相同时间戳发布点云和可见锥筒 marker。
+缓存 `/sim/ground_truth` 的时间戳并保留为点云采样时间；仅用于显示的可见锥筒 marker
+采用零时间戳，让 RViz 使用最新 TF。这与真值采样时间和 FSD 检测时间戳的要求不同。
 
-排查此错误时，先确认 `simulation_bridge` 和 `base_to_lidar_tf` 均已启动；
-然后检查 `/sim/ground_truth` 是否持续发布。
+排查此错误时，确认当前定位源与静态 `base_link -> lidar` 已启动且没有重复 TF；
+再检查 `/sim/ground_truth` 是否持续发布，以及定位 TF 是否覆盖点云采样时间。
 
 ## 验证
 
@@ -65,4 +82,3 @@ colcon build --packages-select lidar_sim --symlink-install
 ```bash
 ros2 topic echo --once /sim/lidar/track_cones
 ```
-

@@ -25,6 +25,13 @@ class ConeSpec:
 
 
 CONE_SPECS: Dict[str, ConeSpec] = {
+    "unknown": ConeSpec(
+        name="unknown",
+        color="unknown",
+        color_id=COLOR_UNKNOWN,
+        size=(0.20, 0.20, 0.30),
+        aliases=("unknown",),
+    ),
     "large_orange": ConeSpec(
         name="large_orange",
         color="orange",
@@ -178,7 +185,18 @@ def normalize_cone(cone: Any, default_type: str = DEFAULT_CONE_TYPE) -> ConeReco
 
         cone_type = cone.get("type", cone.get("name"))
         color = cone.get("color")
-        spec = _spec_from_color_and_type(color, cone_type or default_type)
+        if color is None and cone_type is None:
+            spec = _cone_spec_from_kind(default_type)
+        else:
+            spec = _spec_from_color_and_type(color, cone_type)
+        if color is not None and _cone_spec_from_kind(color).color != spec.color:
+            raise ValueError("Cone color and type must describe the same physical color.")
+        color_id = int(cone.get("color_id", spec.color_id))
+        if color_id != spec.color_id:
+            raise ValueError(
+                f"Cone color_id {color_id} does not match {spec.color}={spec.color_id}; "
+                "use the current FSD color IDs."
+            )
         if "size" in cone or "dimensions" in cone:
             size = _as_vector3(cone.get("size", cone.get("dimensions")), "cone size")
         else:
@@ -186,9 +204,9 @@ def normalize_cone(cone: Any, default_type: str = DEFAULT_CONE_TYPE) -> ConeReco
 
         return ConeRecord(
             position=_as_vector3(raw_position, "cone position"),
-            color=str(color or spec.color),
-            color_id=int(cone.get("color_id", spec.color_id)),
-            cone_type=str(cone_type or spec.name),
+            color=spec.color,
+            color_id=color_id,
+            cone_type=spec.name,
             size=size,
             confidence=float(cone.get("confidence", 1.0)),
         )
@@ -241,7 +259,7 @@ def load_track_yaml(track_file: Any) -> Tuple[list, list]:
         ("yellow_low_cones", "yellow", "small_yellow"),
         ("yellow_high_cones", "yellow", "large_yellow"),
         ("orange_cones", "orange", "large_orange"),
-        ("unknown_cones", "unknown", DEFAULT_CONE_TYPE),
+        ("unknown_cones", "unknown", "unknown"),
     )
     for key, color, cone_type in cone_groups:
         for entry in track.get(key, []) or []:
