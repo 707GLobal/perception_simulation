@@ -1,35 +1,42 @@
 lidar_simulator:
   ros__parameters:
-    track_file: ""
-    ground_truth_topic: "/sim/ground_truth"
-    pointcloud_topic: "/hesai/pandar"
-    visible_markers_topic: "/sim/lidar/visible_cones"
-    track_markers_topic: "/sim/lidar/track_cones"
-    # Static ground-truth map loaded directly from track_file, not FSD mapping.
-    map_frame: "map"
-    # Text for every cone is expensive in RViz on small VMs. The cone markers
-    # remain visible; enable labels only for static track inspection.
-    show_track_labels: false
-    track_label_scale: 0.22
-    publish_rate_hz: 10.0
-    frame_id: "lidar"
-    use_start_pose_until_odom: true
-    random_seed: 42
+    # ==================== 输入 / 输出话题 ====================
+    # 本文件是独立启动默认值；系统启动由 config/simulator_defaults.yaml 的
+    # modules.lidar_simulator 覆盖。track_file 也是车辆起点与辅助节点的赛道来源。
+    track_file: trackdrive                              # 赛道名或 YAML 路径
+    ground_truth_topic: "/sim/ground_truth"         # 真值里程计输入
+    pointcloud_topic: "/hesai/pandar"               # 模拟点云输出
+    visible_markers_topic: "/sim/lidar/visible_cones"   # 可见锥桶 marker
+    track_markers_topic: "/sim/lidar/track_cones"       # 静态真值锥桶 marker
 
-    fov_deg: 120.0
-    min_range: 1.5
-    max_range: 50.0
-    points_per_cone_min: 12
-    points_per_cone_max: 16
-    surface_noise_std: 0.02
-    center_noise_std: 0.02
-    ground_points_min: 200
-    ground_points_max: 500
-    ground_z_std: 0.05
-    lidar_height: 1.0
-    lidar_offset_x: 0.0
-    lidar_offset_y: 0.0
-    lidar_offset_z: 1.0
-    detection_probability: 1.0
-    include_ground: true
-    enable_occlusion: true
+    # ==================== 坐标系与显示 ====================
+    map_frame: "map"                        # 静态真值地图坐标系（非 FSD 建图结果）
+    show_track_labels: false                # 逐锥 ID/type 文字；关闭以降低 RViz CPU
+    track_label_scale: 0.22                 # 文字缩放
+    frame_id: "lidar"                       # 点云坐标系
+    use_start_pose_until_odom: true         # 未收到里程计时沿用赛道起点位姿
+
+    # ==================== 扫描与量程 ====================
+    publish_rate_hz: 10.0                   # Hz，点云发布频率
+    fov_deg: 360.0                          # deg，水平视场角
+    min_range: 1.5                          # m，最小量程
+    max_range: 20.0                         # m，最大量程（与 lidar_detection 检测距离对齐）
+    random_seed: 42                         # 随机种子，固定后噪声可复现
+
+    # ==================== 锥桶模拟 ====================
+    points_per_cone_min: 12                 # 单锥最少点数
+    points_per_cone_max: 16                 # 单锥最多点数
+    surface_noise_std: 0.02                 # m，表面噪声标准差
+    center_noise_std: 0.02                  # m，中心噪声标准差
+    detection_probability: 1.0              # 单帧检测概率
+    enable_occlusion: true                  # 是否模拟锥桶间视线遮挡
+
+    # ==================== 地面与安装 ====================
+    include_ground: true                    # 是否生成地面点
+    ground_points_min: 200                  # 每帧地面点下限
+    ground_points_max: 500                  # 每帧地面点上限
+    ground_z_std: 0.05                      # m，地面高度噪声标准差
+    lidar_height: 1.0                       # m，雷达离地高度
+    lidar_offset_x: 0.0                     # m，相对车体 X 偏移
+    lidar_offset_y: 0.0                     # m，相对车体 Y 偏移
+    lidar_offset_z: 1.0                     # m，相对车体 Z 偏移
