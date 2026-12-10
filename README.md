@@ -62,17 +62,21 @@ Track YAML files live in `tracks/`; there is no separate `track_loader` layer.
 
 ### Cone color IDs
 
-Color metadata matches the deployed YOLO model and FSD: red=0, yellow=1,
-blue=2, orange=3, unknown=4. A cone dictionary with only `color` selects the
-corresponding type and dimensions; `unknown_cones` retains unknown=4.
-Conflicting `color`/`type` or an explicit legacy `color_id` raises an error.
-High and low yellow cones both use yellow=1; their dimensions remain distinct.
+Color metadata matches FSD: red=0, yellow=1, blue=2, orange=3, unknown=4.
+FSAC 2027 roles are blue=left boundary, yellow=right boundary, red=start/finish
+area and orange=start/finish line. Track YAMLs are authored in this convention;
+`start_simulator.sh` copies the selected track unchanged (no color rewrite).
+A cone dictionary with only `color` selects the corresponding type and
+dimensions; `unknown_cones` retains unknown=4. Conflicting `color`/`type` or an
+explicit legacy `color_id` raises an error. Legacy `yellow_low_cones` /
+`yellow_high_cones` keys are still accepted for old files but are deprecated.
 
-FSD currently pairs red on the left and blue on the right, relative to the
-direction of travel. Existing track layouts are preserved; legacy blue/yellow
-tracks must be updated separately before red/blue planning acceptance.
-The simulator publishes geometry and ground-truth markers, not camera detections
-or a `ConeMap`. Its point cloud does not provide measured cone color to FSD.
+The default FSD-facing simulation mode is truth injection
+(`use_track_truth_map:=true`): `track_truth_map_publisher` publishes the YAML
+coordinates and colors directly as `/mapping/cone_map` and writes
+`quality_ok=true` once mapping laps complete. `lidar_detection` and
+`cone_map_builder` are not started in that mode. The simulator still publishes
+geometry and ground-truth markers for RViz.
 See `docs/development.md` for the metadata and scan regression checks.
 
 ### Skidpad track
@@ -89,11 +93,11 @@ map (`/sim/lidar/track_cones`):
 | YAML group | Visual color / type | Size (W × D × H, m) |
 | --- | --- | --- |
 | `blue_cones` | blue / `small_blue` | 0.20 × 0.20 × 0.30 |
+| `yellow_cones` | yellow / `small_yellow` | 0.20 × 0.20 × 0.30 |
 | `red_cones` | red / `small_red` | 0.20 × 0.20 × 0.30 |
-| `yellow_low_cones` | yellow / `small_yellow` | 0.20 × 0.20 × 0.30 |
-| `yellow_high_cones` | yellow / `large_yellow` | 0.35 × 0.35 × 0.70 |
+| `orange_cones` | orange / `large_orange` | 0.35 × 0.35 × 0.70 |
 
-The high yellow cones mark the figure-eight tangent/changeover. The static
+The orange cones mark the figure-eight changeover/start-finish line. The static
 map labels show each cone's ID, type and dimensions; this is simulator ground
 truth and is separate from the FSD estimate on `/mapping/cone_map_viz`.
 
